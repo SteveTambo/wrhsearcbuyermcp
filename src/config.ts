@@ -6,7 +6,7 @@ const ARC_CHAIN_ID = 5042002;
 const DEFAULT_API_URL = "https://api.wrhse.top/api";
 const ARC_TESTNET_USDC = "0x3600000000000000000000000000000000000000";
 
-function url(value, name) {
+function url(value: string, name: string) {
   let parsed;
   try {
     parsed = new URL(value);
@@ -28,7 +28,7 @@ function url(value, name) {
   return parsed.toString().replace(/\/+$/, "");
 }
 
-export function parseConfig(env = process.env) {
+export function parseConfig(env: NodeJS.ProcessEnv = process.env) {
   const agentKey = env.WRHSE_ARC_BUYER_AGENT_KEY?.trim();
   if (
     !agentKey ||
@@ -38,7 +38,7 @@ export function parseConfig(env = process.env) {
       "WRHSE_ARC_BUYER_AGENT_KEY must be a WRHSE agent key with checkout:purchase permission.",
     );
   const privateKey = env.WRHSE_ARC_BUYER_PRIVATE_KEY?.trim();
-  if (!/^0x[0-9a-f]{64}$/i.test(privateKey || ""))
+  if (!privateKey || !/^0x[0-9a-f]{64}$/i.test(privateKey))
     throw new Error(
       "WRHSE_ARC_BUYER_PRIVATE_KEY must be a 32-byte 0x-prefixed EVM private key for a dedicated burner wallet.",
     );

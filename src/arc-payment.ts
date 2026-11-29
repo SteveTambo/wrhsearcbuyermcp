@@ -1,4 +1,4 @@
-import { Interface, getAddress, id } from "ethers";
+import { Interface, getAddress, id, type AbstractProvider } from "ethers";
 
 const erc20 = new Interface([
   "function approve(address,uint256) returns (bool)",
@@ -10,7 +10,9 @@ const router = new Interface([
 ]);
 
 export class ArcFundsError extends Error {
-  constructor(message, code) {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
     super(message);
     this.name = "ArcFundsError";
     this.code = code;
@@ -18,12 +20,17 @@ export class ArcFundsError extends Error {
 }
 
 export function validateArcIntent(
-  intent,
+  intent: Record<string, any>,
   {
     chainId = 5042002,
     usdc = "0x3600000000000000000000000000000000000000",
     payer,
     now = Date.now(),
+  }: {
+    chainId?: number;
+    usdc?: string;
+    payer?: string;
+    now?: number;
   } = {},
 ) {
   if (
@@ -33,7 +40,7 @@ export function validateArcIntent(
     intent.paymentMode !== "arc-router"
   )
     throw new Error("WRHSE did not return an Arc Testnet router quote.");
-  if (getAddress(intent.payer) !== getAddress(payer))
+  if (!payer || getAddress(intent.payer) !== getAddress(payer))
     throw new Error("The Arc quote is bound to a different wallet.");
   if (getAddress(intent.tokenIdentifier) !== getAddress(usdc))
     throw new Error(
@@ -68,6 +75,7 @@ export function validateArcIntent(
   )
     throw new Error("The Arc router call is not bound to this WRHSE intent.");
   if (
+    !payer ||
     getAddress(decoded.payer) !== getAddress(payer) ||
     BigInt(decoded.total) !== BigInt(intent.amountUnits)
   )
@@ -105,13 +113,20 @@ export function validateArcIntent(
   return intent;
 }
 
-export function arcApprovalData(intent, amount = BigInt(intent.amountUnits)) {
+export function arcApprovalData(
+  intent: Record<string, any>,
+  amount: bigint = BigInt(intent.amountUnits),
+) {
   const token = getAddress(intent.tokenIdentifier);
   const router = getAddress(intent.paymentContract);
   return erc20.encodeFunctionData("approve", [router, BigInt(amount)]);
 }
 
-export async function readArcAllowance(provider, intent, account) {
+export async function readArcAllowance(
+  provider: AbstractProvider,
+  intent: Record<string, any>,
+  account: string,
+) {
   const data = erc20.encodeFunctionData("allowance", [
     getAddress(account),
     getAddress(intent.paymentContract),
@@ -123,7 +138,11 @@ export async function readArcAllowance(provider, intent, account) {
   return BigInt(erc20.decodeFunctionResult("allowance", result)[0]);
 }
 
-export async function checkArcFunds(provider, intent, account) {
+export async function checkArcFunds(
+  provider: AbstractProvider,
+  intent: Record<string, any>,
+  account: string,
+) {
   const data = erc20.encodeFunctionData("balanceOf", [getAddress(account)]);
   let balance;
   let gas;

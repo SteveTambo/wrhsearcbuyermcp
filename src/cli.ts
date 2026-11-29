@@ -43,7 +43,7 @@ if (command === "start") {
   if (!["codex", "copilot"].includes(client))
     throw new Error('Choose a supported client: "codex" or "copilot".');
   const packageJson = JSON.parse(
-    await readFile(new URL("../package.json", import.meta.url), "utf8"),
+    await readFile(new URL("../../package.json", import.meta.url), "utf8"),
   );
   const register =
     client === "codex" ? registerBuyerCodexMcp : registerBuyerMcp;

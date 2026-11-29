@@ -1,11 +1,17 @@
 import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { BuyerApiError } from "./api.js";
+import type { ArcBuyer } from "./buyer.js";
+import type { createLocalArcWallet } from "./local-wallet.js";
+
+type ArcWallet = Awaited<ReturnType<typeof createLocalArcWallet>>;
 import { clearLocalArcWallet } from "./local-wallet.js";
 
-function result(value) {
+function result(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
 }
-function toolError(name, error) {
+function toolError(name: string, error: unknown): CallToolResult {
   const known = error instanceof BuyerApiError;
   return {
     isError: true,
@@ -23,11 +29,17 @@ function toolError(name, error) {
     ],
   };
 }
-function register(server, name, description, schema, handler) {
+function register(
+  server: McpServer,
+  name: string,
+  description: string,
+  schema: any,
+  handler: (args: any) => unknown,
+) {
   server.registerTool(
     name,
     { description, inputSchema: schema },
-    async (args) => {
+    async (args: any) => {
       try {
         return result(await handler(args));
       } catch (error) {
@@ -37,7 +49,12 @@ function register(server, name, description, schema, handler) {
   );
 }
 
-export function registerArcTools(server, buyer, walletState, loadLocalWallet) {
+export function registerArcTools(
+  server: McpServer,
+  buyer: ArcBuyer,
+  walletState: { active: ArcWallet | null },
+  loadLocalWallet: (productIds: Array<string | number>) => Promise<ArcWallet>,
+) {
   register(
     server,
     "search_public_products",

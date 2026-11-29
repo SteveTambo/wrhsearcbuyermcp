@@ -11,7 +11,7 @@ import { registerArcTools } from "./tools.js";
 
 const config = parseConfig();
 const pkg = JSON.parse(
-  await readFile(new URL("../package.json", import.meta.url), "utf8"),
+  await readFile(new URL("../../package.json", import.meta.url), "utf8"),
 );
 const api = createWrhseApi(config.apiBaseUrl, { agentKey: config.agentKey });
 const store = new CheckoutStore(config.statePath);
@@ -19,10 +19,13 @@ await store.load();
 const server = new McpServer({
   name: "wrhse-arc-buyer",
   version: pkg.version,
+}, {
   instructions:
     "WRHSE Arc buyer checkout. Search products; their price and priceDisplay values are USDC, not KSh or another local currency. State the supplied priceDisplay and never convert it. buyerCountry only filters product availability. Initialize the customer's locally stored Arc Testnet burner wallet, then prepare a checkout. The wallet initializer already returns its address and network; use check_local_arc_wallet only when the buyer wants to confirm them again. For cinema seats call check_cinema_seat_availability, show the exact availableSeatIds and ask the buyer to choose. Show the server-priced item subtotal, VAT, fee, full amount to pay, wallet, Arc Testnet and expiry before purchase_checkout. Request explicit approval before paying. The local private key signs an exact USDC router allowance and quote-bound payment; it is never sent to WRHSE or included in prompts. Never claim payment success until recover_checkout returns completed. For any uncertain payment submission, recover and never pay again. Report totalUsdc and the breakdown as the charged total; the nested order's legacy totalAmount is merchandise subtotal only. Keep receipt and admission QR files private. Never request or expose wallet private keys.",
 });
-const walletState = { active: null };
+const walletState: {
+  active: Awaited<ReturnType<typeof createLocalArcWallet>> | null;
+} = { active: null };
 const buyer = new ArcBuyer({
   api,
   config,
@@ -39,9 +42,9 @@ const buyer = new ArcBuyer({
           ...(isRevoke
             ? []
             : [
-                `Store: ${entry.intent.catalogItems.map((item) => item.storeName).filter(Boolean)[0] ?? "WRHSE merchant"}`,
+                `Store: ${entry.intent.catalogItems.map((item: Record<string, any>) => item.storeName).filter(Boolean)[0] ?? "WRHSE merchant"}`,
                 ...entry.intent.catalogItems.map(
-                  (item) =>
+                  (item: Record<string, any>) =>
                     `- ${item.title} × ${item.quantity}: ${item.unitPriceUsdc} USDC each; ${Number(item.unitPriceUsdc * item.quantity).toFixed(2)} USDC line total`,
                 ),
                 `Items subtotal: ${Number(entry.intent.breakdown.netAmount).toFixed(2)} USDC`,
@@ -61,7 +64,7 @@ const buyer = new ArcBuyer({
               ]
             : [
                 "Router payout recipients:",
-                ...recipients.map((recipient) => `- ${recipient}`),
+                ...recipients.map((recipient: string) => `- ${recipient}`),
               ]),
           `Quote expires: ${entry.intent.expiresAt}`,
           isRevoke

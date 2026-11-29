@@ -9,7 +9,16 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export function getCopilotConfigPath(env = process.env) {
+type CopilotConfig = {
+  mcpServers?: Record<string, unknown>;
+  [key: string]: any;
+};
+
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
+}
+
+export function getCopilotConfigPath(env: NodeJS.ProcessEnv = process.env) {
   const copilotHome = env.COPILOT_HOME || join(homedir(), ".copilot");
   return join(copilotHome, "mcp-config.json");
 }
@@ -18,14 +27,18 @@ export async function registerBuyerMcp({
   configPath = getCopilotConfigPath(),
   version,
   replaceExisting = false,
+}: {
+  configPath?: string;
+  version: string;
+  replaceExisting?: boolean;
 }) {
   if (!version) throw new Error("An MCP package version is required.");
 
-  let config = {};
+  let config: CopilotConfig = {};
   try {
-    config = JSON.parse(await readFile(configPath, "utf8"));
+    config = JSON.parse(await readFile(configPath, "utf8")) as CopilotConfig;
   } catch (error) {
-    if (error.code !== "ENOENT") {
+    if (!isNodeError(error) || error.code !== "ENOENT") {
       throw new Error(
         `Could not read the Copilot MCP config at ${configPath}.`,
         {
@@ -73,7 +86,7 @@ export async function registerBuyerMcp({
     await copyFile(configPath, backupPath);
     existingConfig = true;
   } catch (error) {
-    if (error.code !== "ENOENT") {
+    if (!isNodeError(error) || error.code !== "ENOENT") {
       throw new Error(
         `Could not back up the Copilot MCP config at ${configPath}.`,
         {
@@ -94,7 +107,7 @@ export async function registerBuyerMcp({
     try {
       await unlink(temporaryPath);
     } catch (cleanupError) {
-      if (cleanupError.code !== "ENOENT") {
+      if (!isNodeError(cleanupError) || cleanupError.code !== "ENOENT") {
         throw new Error(
           `Could not write or clean up the temporary Copilot MCP config at ${temporaryPath}.`,
           { cause: cleanupError },

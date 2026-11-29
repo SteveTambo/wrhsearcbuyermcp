@@ -12,19 +12,19 @@ const LEFT = 18;
 const RIGHT = 192;
 const FOOTER_Y = PAGE_HEIGHT - 12;
 
-function text(value) {
+function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function money(cents) {
+function money(cents: number): string {
   return `${(cents / 100).toFixed(2)} USDC`;
 }
 
-function productRows(items) {
+function productRows(items: unknown) {
   if (!Array.isArray(items) || items.length === 0) {
     throw new Error("The completed checkout has no receipt items.");
   }
-  return items.map((item) => {
+  return items.map((item: Record<string, any>) => {
     const quantity = Number(item?.quantity);
     const unitPriceCents = Math.round(Number(item?.unitPriceUsdc) * 100);
     const title = text(item?.title) || `Product ${item?.productId ?? ""}`;
@@ -45,7 +45,7 @@ function productRows(items) {
   });
 }
 
-function drawHeader(doc, continued = false) {
+function drawHeader(doc: jsPDF, continued = false) {
   doc.setFillColor(0, 0, 0);
   doc.rect(0, 0, PAGE_WIDTH, 34, "F");
   doc.setTextColor(255, 255, 255);
@@ -62,7 +62,7 @@ function drawHeader(doc, continued = false) {
   doc.text("wrhse.top - generated locally", RIGHT, 24, { align: "right" });
 }
 
-function drawFooter(doc, pageNumber, totalPages) {
+function drawFooter(doc: jsPDF, pageNumber: number, totalPages: number) {
   doc.setFillColor(17, 17, 17);
   doc.rect(0, FOOTER_Y, PAGE_WIDTH, 12, "F");
   doc.setFont("helvetica", "normal");
@@ -78,7 +78,14 @@ function drawFooter(doc, pageNumber, totalPages) {
   });
 }
 
-function drawLabel(doc, label, value, x, y, width) {
+function drawLabel(
+  doc: jsPDF,
+  label: string,
+  value: string,
+  x: number,
+  y: number,
+  width: number,
+) {
   doc.setFont("helvetica", "bold");
   doc.setFontSize(7);
   doc.setTextColor(110, 110, 110);
@@ -92,8 +99,10 @@ function drawLabel(doc, label, value, x, y, width) {
 }
 
 export async function saveCheckoutReceipt(
-  entry,
-  { downloadsDirectory = join(homedir(), "Downloads") } = {},
+  entry: Record<string, any>,
+  {
+    downloadsDirectory = join(homedir(), "Downloads"),
+  }: { downloadsDirectory?: string } = {},
 ) {
   if (entry?.status !== "completed" || !entry.order) {
     throw new Error("A receipt can only be generated for a completed order.");
@@ -142,10 +151,10 @@ export async function saveCheckoutReceipt(
     drawHeader(doc, true);
     y = 44;
   };
-  const ensureRoom = (height) => {
+  const ensureRoom = (height: number) => {
     if (y + height > pageBottom) addPage();
   };
-  const drawSectionTitle = (title) => {
+  const drawSectionTitle = (title: string) => {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(10);
     doc.setTextColor(25, 25, 25);
@@ -242,11 +251,12 @@ export async function saveCheckoutReceipt(
   ensureRoom(hasKnownBreakdown ? 45 : 28);
   y += 5;
   if (hasKnownBreakdown) {
-    for (const [label, amount] of [
+    const breakdownRows: Array<[string, number]> = [
       ["Items subtotal", subtotalCents],
       ["VAT (16%)", vatCents],
       ["Transaction fee (1.6%)", feeCents],
-    ]) {
+    ];
+    for (const [label, amount] of breakdownRows) {
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9);
       doc.setTextColor(75, 75, 75);

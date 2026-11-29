@@ -1,5 +1,19 @@
+export interface WrhseApiOptions {
+  agentKey?: string;
+  fetchImpl?: typeof fetch;
+}
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  authenticated?: boolean;
+}
+
 export class BuyerApiError extends Error {
-  constructor(message, status, code) {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status: number, code: string) {
     super(message);
     this.name = "BuyerApiError";
     this.status = status;
@@ -7,12 +21,15 @@ export class BuyerApiError extends Error {
   }
 }
 
-export function createWrhseApi(baseUrl, { agentKey, fetchImpl = fetch } = {}) {
+export function createWrhseApi(
+  baseUrl: string,
+  { agentKey, fetchImpl = fetch }: WrhseApiOptions = {},
+) {
   const base = new URL(`${baseUrl.replace(/\/+$/, "")}/`);
   async function request(
-    path,
-    { method = "GET", body, authenticated = false } = {},
-  ) {
+    path: string,
+    { method = "GET", body, authenticated = false }: RequestOptions = {},
+  ): Promise<any> {
     let response;
     try {
       response = await fetchImpl(new URL(path.replace(/^\/+/, ""), base), {
@@ -56,32 +73,40 @@ export function createWrhseApi(baseUrl, { agentKey, fetchImpl = fetch } = {}) {
     return payload;
   }
   return Object.freeze({
-    async searchProducts({ query, buyerCountry }) {
+    async searchProducts({
+      query,
+      buyerCountry,
+    }: {
+      query: string;
+      buyerCountry?: string;
+    }): Promise<Record<string, any>[]> {
       const params = new URLSearchParams({ q: query, limit: "10" });
       if (buyerCountry) params.set("buyerCountry", buyerCountry);
       const result = await request(`products/search?${params}`);
       return Array.isArray(result?.data) ? result.data : [];
     },
-    getProduct(id) {
+    getProduct(id: string | number): Promise<Record<string, any>> {
       return request(`products/${encodeURIComponent(id)}`);
     },
-    checkoutChains(productIds) {
+    checkoutChains(
+      productIds: Array<string | number>,
+    ): Promise<{ chains: Record<string, any>[] }> {
       return request("webthree/checkout-chains", {
         method: "POST",
         body: { productIds },
       });
     },
-    createIntent(input) {
+    createIntent(input: Record<string, unknown>) {
       return request("webthree/agent/create-payment-intent", {
         method: "POST",
         body: input,
         authenticated: true,
       });
     },
-    checkoutStatus(input) {
+    checkoutStatus(input: Record<string, unknown>) {
       return request("webthree/evm/status", { method: "POST", body: input });
     },
-    recordOrder(input) {
+    recordOrder(input: Record<string, unknown>) {
       return request("orders", { method: "POST", body: input });
     },
   });

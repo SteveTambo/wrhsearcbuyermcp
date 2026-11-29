@@ -43,8 +43,8 @@ After setting both required user environment variables, open PowerShell and
 run one of these commands:
 
 ```powershell
-npx --yes wrhse-arc-buyer-mcp@0.1.7 setup codex
-npx --yes wrhse-arc-buyer-mcp@0.1.7 setup copilot
+npx --yes wrhse-arc-buyer-mcp@0.1.8 setup codex
+npx --yes wrhse-arc-buyer-mcp@0.1.8 setup copilot
 ```
 
 Run the command for your client only. Setup preserves existing MCP entries,
@@ -54,7 +54,11 @@ also needs MCP elicitation enabled so the approval form can appear. Restart the
 selected client after setup.
 
 For local development, run `npm install` in this directory and launch
-`node src/cli.js start` with both required user environment variables set.
+`npm start` with both required user environment variables set. This compiles
+the TypeScript source before starting the CLI.
+
+Run `npm run typecheck` to validate the source and `npm test` to run the
+automated tests.
 
 ## Buyer workflow
 

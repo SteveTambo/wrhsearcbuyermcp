@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import { BuyerApiError } from "./api.js";
+import type { createWrhseApi } from "./api.js";
 import {
   ArcFundsError,
   arcApprovalData,
@@ -9,11 +10,32 @@ import {
   validateArcIntent,
 } from "./arc-payment.js";
 import { saveCheckoutReceipt } from "./receipt.js";
+import type { createLocalArcWallet } from "./local-wallet.js";
+import type { parseConfig } from "./config.js";
+import type { ArcCheckoutEntry, CheckoutStore } from "./state-store.js";
 
 const MAX_LINES = 20;
 const MAX_TOTAL_QTY = 20;
 const PRODUCT_PAGE_BASE_URL = "https://www.wrhse.top/product/";
-function formatProductPriceUsdc(value) {
+
+type ArcBuyerWallet = Awaited<ReturnType<typeof createLocalArcWallet>>;
+
+interface ArcBuyerOptions {
+  api: ReturnType<typeof createWrhseApi>;
+  config: ReturnType<typeof parseConfig>;
+  store: CheckoutStore;
+  requestApproval: (approval: Record<string, any>) => Promise<unknown>;
+  now?: () => number;
+}
+
+type ArcCartItem = {
+  productId: string | number;
+  quantity: number;
+  size?: string;
+  seatIds?: string[];
+};
+
+function formatProductPriceUsdc(value: unknown) {
   if (
     value === null ||
     value === undefined ||
@@ -26,11 +48,11 @@ function formatProductPriceUsdc(value) {
   const fixed = numeric.toFixed(2);
   return `${fixed.endsWith(".00") ? fixed.slice(0, -3) : fixed} USDC`;
 }
-const amount = (value) =>
+const amount = (value: number) =>
   Number(value).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 
-function customerFields(input = {}) {
-  const result = {};
+function customerFields(input: Record<string, unknown> = {}) {
+  const result: Record<string, string> = {};
   for (const key of [
     "name",
     "email",
@@ -53,19 +75,35 @@ function customerFields(input = {}) {
 }
 
 export class ArcBuyer {
-  constructor({ api, config, store, requestApproval, now = () => Date.now() }) {
-    Object.assign(this, { api, config, store, requestApproval, now });
-    this.products = new Map();
-    this.wallet = null;
-    this.locks = new Set();
+  private api: ArcBuyerOptions["api"];
+  private config: ArcBuyerOptions["config"];
+  private store: CheckoutStore;
+  private requestApproval: ArcBuyerOptions["requestApproval"];
+  private now: () => number;
+  private products = new Map<string, Record<string, any>>();
+  private wallet: ArcBuyerWallet | null = null;
+  private locks = new Set<string>();
+
+  constructor({
+    api,
+    config,
+    store,
+    requestApproval,
+    now = () => Date.now(),
+  }: ArcBuyerOptions) {
+    this.api = api;
+    this.config = config;
+    this.store = store;
+    this.requestApproval = requestApproval;
+    this.now = now;
   }
-  setWallet(wallet) {
+  setWallet(wallet: ArcBuyerWallet) {
     this.wallet = wallet;
   }
   clearWallet() {
     this.wallet = null;
   }
-  async assertLiveWallet(expectedAddress) {
+  async assertLiveWallet(expectedAddress: string) {
     if (!this.wallet?.provider || !this.wallet?.signer)
       throw new BuyerApiError(
         "Load the local Arc burner wallet before continuing.",
@@ -90,7 +128,13 @@ export class ArcBuyer {
         "WRONG_CHAIN",
       );
   }
-  async searchProducts({ query, buyerCountry }) {
+  async searchProducts({
+    query,
+    buyerCountry,
+  }: {
+    query: string;
+    buyerCountry?: string;
+  }) {
     const rows = await this.api.searchProducts({
       query: query.trim().slice(0, 100),
       buyerCountry: buyerCountry?.toUpperCase(),
@@ -137,7 +181,11 @@ export class ArcBuyer {
     );
     return products;
   }
-  async checkCinemaSeatAvailability({ productId }) {
+  async checkCinemaSeatAvailability({
+    productId,
+  }: {
+    productId: string | number;
+  }) {
     const product = (await this.api.getProduct(productId))?.data;
     const screening = product?.cinemaScreening;
     if (!product || product.id !== productId || !screening)
@@ -214,6 +262,10 @@ export class ArcBuyer {
     items,
     customer = {},
     idempotencyKey = randomUUID(),
+  }: {
+    items: ArcCartItem[];
+    customer?: Record<string, unknown>;
+    idempotencyKey?: string;
   }) {
     if (!this.wallet)
       throw new BuyerApiError(
@@ -252,7 +304,7 @@ export class ArcBuyer {
         ? { seatIds: item.seatIds }
         : {}),
     }));
-    const productDetails = [];
+    const productDetails: Record<string, any>[] = [];
     for (const item of selected) {
       if (
         !Number.isInteger(item.quantity) ||
@@ -292,7 +344,7 @@ export class ArcBuyer {
         detail.admissionKind === "CINEMA" &&
         detail.cinemaScreening?.seating
       ) {
-        const ids = item.seatIds ?? [];
+        const ids: string[] = item.seatIds ?? [];
         if (
           ids.length !== item.quantity ||
           new Set(ids).size !== ids.length ||
@@ -306,7 +358,7 @@ export class ArcBuyer {
         const available = await this.checkCinemaSeatAvailability({
           productId: item.productId,
         });
-        if (ids.some((id) => !available.availableSeatIds.includes(id)))
+        if (ids.some((id) => !available.availableSeatIds?.includes(id)))
           throw new BuyerApiError(
             "One or more selected seats are no longer available. Refresh the seat map and choose again.",
             409,
@@ -360,7 +412,7 @@ export class ArcBuyer {
       : -1n;
     const quotedItemsCents = Array.isArray(intent.catalogItems)
       ? intent.catalogItems.reduce(
-          (sum, item) =>
+        (sum: number, item: Record<string, any>) =>
             sum +
             Math.round(Number(item.unitPriceUsdc) * 100) *
               Number(item.quantity),
@@ -396,7 +448,7 @@ export class ArcBuyer {
     await this.store.save(entry);
     return this.quoteResult(entry);
   }
-  quoteResult(entry) {
+  quoteResult(entry: ArcCheckoutEntry) {
     return {
       status: entry.status,
       intentId: entry.intentId,
@@ -411,7 +463,7 @@ export class ArcBuyer {
       approvalRequired: true,
     };
   }
-  async purchaseCheckout(intentId) {
+  async purchaseCheckout(intentId: string) {
     if (this.locks.size)
       throw new BuyerApiError(
         "Another Arc wallet transaction is already in progress.",
@@ -473,7 +525,7 @@ export class ArcBuyer {
         throw error;
       }
       const recipients = entry.intent.transfers.map(
-        (leg) =>
+        (leg: Record<string, any>) =>
           `${leg.to}: ${amount(Number(BigInt(leg.amountUnits)) / 1_000_000)} USDC`,
       );
       const approved = await this.requestApproval({
@@ -544,7 +596,11 @@ export class ArcBuyer {
           ...paymentRequest,
         });
       } catch (error) {
-        if (error?.code === "INSUFFICIENT_FUNDS") {
+        const failure =
+          typeof error === "object" && error !== null
+            ? (error as Record<string, any>)
+            : {};
+        if (failure.code === "INSUFFICIENT_FUNDS") {
           entry.status = "approval_ready";
           await this.store.save(entry);
           throw new BuyerApiError(
@@ -569,7 +625,11 @@ export class ArcBuyer {
           90_000,
         );
       } catch (error) {
-        receipt = error?.receipt ?? null;
+        const failure =
+          typeof error === "object" && error !== null
+            ? (error as Record<string, any>)
+            : {};
+        receipt = failure.receipt ?? null;
       }
       if (!receipt) return this.recoverCheckout(intentId);
       if (receipt.status !== 1) {
@@ -587,14 +647,25 @@ export class ArcBuyer {
       this.locks.delete(intentId);
     }
   }
-  async submitArcApproval(entry, approval, stage) {
+  async submitArcApproval(
+    entry: ArcCheckoutEntry,
+    approval: bigint,
+    stage: string,
+  ) {
+    const wallet = this.wallet;
+    if (!wallet)
+      throw new BuyerApiError(
+        "Load the local Arc burner wallet before continuing.",
+        409,
+        "ARC_WALLET_NOT_LOADED",
+      );
     entry.status = "approval_pending";
     entry.approvalStage = stage;
     entry.approvalRequestedAt = new Date(this.now()).toISOString();
     await this.store.save(entry);
     let transaction;
     try {
-      transaction = await this.wallet.signer.sendTransaction({
+      transaction = await wallet.signer.sendTransaction({
         to: entry.intent.tokenIdentifier,
         data: arcApprovalData(entry.intent, approval),
         value: 0n,
@@ -606,13 +677,17 @@ export class ArcBuyer {
     await this.store.save(entry);
     let receipt;
     try {
-      receipt = await this.wallet.provider.waitForTransaction(
+      receipt = await wallet.provider.waitForTransaction(
         transaction.hash,
         1,
         90_000,
       );
     } catch (error) {
-      receipt = error?.receipt ?? null;
+      const failure =
+        typeof error === "object" && error !== null
+          ? (error as Record<string, any>)
+          : {};
+      receipt = failure.receipt ?? null;
     }
     if (!receipt) return "pending";
     if (receipt.status !== 1) {
@@ -646,7 +721,7 @@ export class ArcBuyer {
     await this.store.save(entry);
     return "confirmed";
   }
-  approvalPendingResult(entry) {
+  approvalPendingResult(entry: ArcCheckoutEntry) {
     return {
       status: "approval_pending",
       intentId: entry.intentId,
@@ -659,7 +734,7 @@ export class ArcBuyer {
           : "The exact USDC router allowance is not confirmed yet. Call recover_checkout; no router payment has been submitted.",
     };
   }
-  async revokeArcAllowance(intentId) {
+  async revokeArcAllowance(intentId: string) {
     if (this.locks.size)
       throw new BuyerApiError(
         "Another Arc wallet transaction is already in progress.",
@@ -723,7 +798,7 @@ export class ArcBuyer {
       this.locks.delete(`revoke:${intentId}`);
     }
   }
-  async recoverCheckout(intentId) {
+  async recoverCheckout(intentId: string) {
     const entry = this.store.get(intentId);
     if (!entry)
       throw new BuyerApiError(
@@ -735,14 +810,16 @@ export class ArcBuyer {
     if (entry.status === "approval_pending") {
       if (!this.wallet || this.wallet.account.toLowerCase() !== entry.walletAddress.toLowerCase())
         return this.approvalPendingResult(entry);
-      let receipt = null;
+      let receipt: Awaited<
+        ReturnType<typeof this.wallet.provider.getTransactionReceipt>
+      > = null;
       if (entry.approvalHash) {
         try {
           receipt = await this.wallet.provider.getTransactionReceipt(entry.approvalHash);
         } catch {}
       }
       if (!receipt) {
-        let allowance = null;
+        let allowance: bigint | null = null;
         try {
           allowance = await readArcAllowance(
             this.wallet.provider,
@@ -888,7 +965,9 @@ export class ArcBuyer {
         checkoutToken: entry.checkoutToken,
         type: "purchase",
         productIds: [
-          ...new Set(entry.requestItems.map((item) => item.productId)),
+          ...new Set(
+            entry.requestItems.map((item: ArcCartItem) => item.productId),
+          ),
         ],
         items: entry.requestItems,
         customer: entry.customer,
@@ -929,8 +1008,8 @@ export class ArcBuyer {
         completedAt: entry.order.completedAt,
       };
       const safeTickets = Array.isArray(entry.order.tickets)
-        ? entry.order.tickets.map(
-            ({
+        ? entry.order.tickets.map((ticket: Record<string, any>) => {
+            const {
               productTitle,
               productId,
               eventStage,
@@ -938,7 +1017,8 @@ export class ArcBuyer {
               admissionKind,
               cinema,
               seat,
-            }) => ({
+            } = ticket;
+            return {
               productTitle,
               productId,
               eventStage,
@@ -946,8 +1026,8 @@ export class ArcBuyer {
               admissionKind,
               cinema,
               seat,
-            }),
-          )
+            };
+          })
         : undefined;
       const result = {
         status: "completed",
@@ -979,7 +1059,7 @@ export class ArcBuyer {
       };
     }
   }
-  async downloadCheckoutReceipt(intentId) {
+  async downloadCheckoutReceipt(intentId: string) {
     const entry = this.store.get(intentId);
     if (!entry || entry.status !== "completed" || !entry.order)
       throw new BuyerApiError(
@@ -992,7 +1072,11 @@ export class ArcBuyer {
         await access(entry.result.receipt.filePath);
         return entry.result.receipt;
       } catch (error) {
-        if (error?.code !== "ENOENT") throw error;
+        const failure =
+          typeof error === "object" && error !== null
+            ? (error as Record<string, any>)
+            : {};
+        if (failure.code !== "ENOENT") throw error;
       }
     }
     try {

@@ -2,7 +2,10 @@ import { JsonRpcProvider, Wallet } from "ethers";
 
 const ARC_TESTNET_CHAIN_ID = 5042002;
 
-export async function createLocalArcWallet(privateKey, rpcUrl) {
+export async function createLocalArcWallet(
+  privateKey: string,
+  rpcUrl: string,
+) {
   let parsed;
   try {
     parsed = new URL(rpcUrl);
@@ -35,6 +38,8 @@ export async function createLocalArcWallet(privateKey, rpcUrl) {
   }
 }
 
-export function clearLocalArcWallet(wallet) {
+export function clearLocalArcWallet(
+  wallet: Awaited<ReturnType<typeof createLocalArcWallet>> | null | undefined,
+) {
   wallet?.provider?.destroy();
 }

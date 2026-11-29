@@ -23,11 +23,17 @@ const APPROVAL_CATEGORIES = [
   "skill_approval",
 ];
 
-export function getCodexConfigPath(env = process.env) {
+type CodexConfig = Record<string, any>;
+
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
+}
+
+export function getCodexConfigPath(env: NodeJS.ProcessEnv = process.env) {
   return join(env.CODEX_HOME || join(homedir(), ".codex"), "config.toml");
 }
 
-function buyerConfig(version) {
+function buyerConfig(version: string) {
   return {
     command: "npx",
     args: ["--yes", `wrhse-arc-buyer-mcp@${version}`, "start"],
@@ -38,7 +44,7 @@ function buyerConfig(version) {
   };
 }
 
-function isCurrent(config, version) {
+function isCurrent(config: CodexConfig, version: string) {
   const expected = buyerConfig(version);
   const actual = config?.mcp_servers?.[SERVER_NAME];
   return (
@@ -50,7 +56,7 @@ function isCurrent(config, version) {
   );
 }
 
-function buyerApprovalPolicy(config) {
+function buyerApprovalPolicy(config: CodexConfig) {
   const current = config.approval_policy;
   if (current === "never") {
     return {
@@ -96,7 +102,7 @@ function buyerApprovalPolicy(config) {
   return { ...current, granular };
 }
 
-function renderApprovalPolicy(config) {
+function renderApprovalPolicy(config: CodexConfig) {
   const policy = buyerApprovalPolicy(config);
   const values = APPROVAL_CATEGORIES.filter((category) =>
     Object.hasOwn(policy.granular, category),
@@ -104,7 +110,7 @@ function renderApprovalPolicy(config) {
   return `approval_policy = { granular = { ${values.join(", ")} } }`;
 }
 
-function tomlValueHasOpenTable(lines) {
+function tomlValueHasOpenTable(lines: string[]) {
   let depth = 0;
   let quoted = false;
   let escaped = false;
@@ -130,7 +136,7 @@ function tomlValueHasOpenTable(lines) {
   return depth > 0;
 }
 
-function setBuyerApprovalPolicy(source, config) {
+function setBuyerApprovalPolicy(source: string, config: CodexConfig) {
   const lines = source ? source.split(/\r?\n/) : [];
   let start = -1;
   let end = -1;
@@ -157,7 +163,7 @@ function setBuyerApprovalPolicy(source, config) {
   return `${lines.join("\n").replace(/\n*$/, "\n")}`;
 }
 
-function blockFor(version) {
+function blockFor(version: string) {
   return [
     `[mcp_servers."${SERVER_NAME}"]`,
     'command = "npx"',
@@ -178,7 +184,10 @@ const childHeader =
   /^\s*\[+mcp_servers\.(?:"wrhse-arc-buyer"|wrhse-arc-buyer)\./;
 const anyTableHeader = /^\s*\[\[?.+\]\]?\s*(?:#.*)?$/;
 
-function updateConfigText(source, { replacing, version }) {
+function updateConfigText(
+  source: string,
+  { replacing, version }: { replacing: boolean; version: string },
+) {
   const lines = source ? source.split(/\r?\n/) : [];
   const rootIndex = lines.findIndex((line) => rootHeader.test(line));
 
@@ -217,16 +226,20 @@ export async function registerBuyerCodexMcp({
   configPath = getCodexConfigPath(),
   version,
   replaceExisting = false,
+}: {
+  configPath?: string;
+  version: string;
+  replaceExisting?: boolean;
 }) {
   if (!version) throw new Error("An MCP package version is required.");
 
   let source = "";
-  let parsed = {};
+  let parsed: CodexConfig = {};
   try {
     source = await readFile(configPath, "utf8");
-    parsed = parse(source);
+    parsed = parse(source) as CodexConfig;
   } catch (error) {
-    if (error.code !== "ENOENT") {
+    if (!isNodeError(error) || error.code !== "ENOENT") {
       throw new Error(`Could not read the Codex config at ${configPath}.`, {
         cause: error,
       });
@@ -271,7 +284,7 @@ export async function registerBuyerCodexMcp({
     await copyFile(configPath, backupPath);
     existingConfig = true;
   } catch (error) {
-    if (error.code !== "ENOENT") {
+    if (!isNodeError(error) || error.code !== "ENOENT") {
       throw new Error(`Could not back up the Codex config at ${configPath}.`, {
         cause: error,
       });
@@ -289,7 +302,7 @@ export async function registerBuyerCodexMcp({
     try {
       await unlink(temporaryPath);
     } catch (cleanupError) {
-      if (cleanupError.code !== "ENOENT") {
+      if (!isNodeError(cleanupError) || cleanupError.code !== "ENOENT") {
         throw new Error(
           `Could not write or clean up the temporary Codex config at ${temporaryPath}.`,
           { cause: cleanupError },
