@@ -1,0 +1,153 @@
+import { Interface, getAddress, id } from "ethers";
+
+const erc20 = new Interface([
+  "function approve(address,uint256) returns (bool)",
+  "function balanceOf(address) view returns (uint256)",
+  "function allowance(address,address) view returns (uint256)",
+]);
+const router = new Interface([
+  "function settle(bytes32 intentHash,address payer,uint256 total,uint256 expiry,address[] recipients,uint256[] amounts,bytes signature)",
+]);
+
+export class ArcFundsError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.name = "ArcFundsError";
+    this.code = code;
+  }
+}
+
+export function validateArcIntent(
+  intent,
+  {
+    chainId = 5042002,
+    usdc = "0x3600000000000000000000000000000000000000",
+    payer,
+    now = Date.now(),
+  } = {},
+) {
+  if (
+    !intent ||
+    intent.chainId !== chainId ||
+    intent.chain !== `evm:${chainId}` ||
+    intent.paymentMode !== "arc-router"
+  )
+    throw new Error("WRHSE did not return an Arc Testnet router quote.");
+  if (getAddress(intent.payer) !== getAddress(payer))
+    throw new Error("The Arc quote is bound to a different wallet.");
+  if (getAddress(intent.tokenIdentifier) !== getAddress(usdc))
+    throw new Error(
+      "The quote does not use the configured Arc Testnet USDC contract.",
+    );
+  if (
+    !/^0x[0-9a-fA-F]{40}$/.test(intent.paymentContract || "") ||
+    !/^0x[0-9a-fA-F]+$/.test(intent.routerCallData || "")
+  )
+    throw new Error("The Arc quote is missing its router payment call.");
+  if (
+    !/^\d+$/.test(String(intent.amountUnits)) ||
+    BigInt(intent.amountUnits) <= 0n
+  )
+    throw new Error("The Arc quote has an invalid USDC amount.");
+  if (Date.parse(intent.expiresAt) <= now)
+    throw new Error("WRHSE returned an expired Arc quote.");
+  if (
+    !Array.isArray(intent.transfers) ||
+    !intent.transfers.length ||
+    intent.transfers.some(
+      (leg) =>
+        !/^0x[0-9a-fA-F]{40}$/.test(leg.to || "") ||
+        !/^\d+$/.test(String(leg.amountUnits)),
+    )
+  )
+    throw new Error("The Arc quote contains invalid payout legs.");
+  const decoded = router.decodeFunctionData("settle", intent.routerCallData);
+  if (
+    String(decoded.intentHash).toLowerCase() !==
+    id(intent.intentId).toLowerCase()
+  )
+    throw new Error("The Arc router call is not bound to this WRHSE intent.");
+  if (
+    getAddress(decoded.payer) !== getAddress(payer) ||
+    BigInt(decoded.total) !== BigInt(intent.amountUnits)
+  )
+    throw new Error(
+      "The Arc router call does not match the quote payer or total.",
+    );
+  const recipients = [...decoded.recipients].map(getAddress);
+  const amounts = [...decoded.amounts].map(String);
+  if (
+    recipients.length !== intent.transfers.length ||
+    amounts.length !== intent.transfers.length ||
+    intent.transfers.some(
+      (leg, index) =>
+        recipients[index] !== getAddress(leg.to) ||
+        amounts[index] !== String(leg.amountUnits),
+    )
+  )
+    throw new Error(
+      "The Arc router call payouts do not match the displayed quote recipients.",
+    );
+  if (!decoded.signature || decoded.signature === "0x")
+    throw new Error("The Arc router call has no IVANA quote signature.");
+  if (
+    intent.expiry !== undefined &&
+    BigInt(decoded.expiry) !== BigInt(intent.expiry)
+  )
+    throw new Error("The Arc router call expiry does not match the quote.");
+  if (
+    BigInt(decoded.expiry) !==
+    BigInt(Math.floor(Date.parse(intent.expiresAt) / 1000))
+  )
+    throw new Error(
+      "The Arc router call expiry does not match the displayed expiry.",
+    );
+  return intent;
+}
+
+export function arcApprovalData(intent, amount = BigInt(intent.amountUnits)) {
+  const token = getAddress(intent.tokenIdentifier);
+  const router = getAddress(intent.paymentContract);
+  return erc20.encodeFunctionData("approve", [router, BigInt(amount)]);
+}
+
+export async function readArcAllowance(provider, intent, account) {
+  const data = erc20.encodeFunctionData("allowance", [
+    getAddress(account),
+    getAddress(intent.paymentContract),
+  ]);
+  const result = await provider.call({
+    to: getAddress(intent.tokenIdentifier),
+    data,
+  });
+  return BigInt(erc20.decodeFunctionResult("allowance", result)[0]);
+}
+
+export async function checkArcFunds(provider, intent, account) {
+  const data = erc20.encodeFunctionData("balanceOf", [getAddress(account)]);
+  let balance;
+  let gas;
+  try {
+    [balance, gas] = await Promise.all([
+      provider.call({ to: getAddress(intent.tokenIdentifier), data }).then(
+        (result) => BigInt(erc20.decodeFunctionResult("balanceOf", result)[0]),
+      ),
+      provider.getBalance(getAddress(account)),
+    ]);
+  } catch {
+    throw new ArcFundsError(
+      "Could not verify the wallet's USDC and network-fee balances. No payment was sent.",
+      "BALANCE_CHECK_UNAVAILABLE",
+    );
+  }
+  if (balance < BigInt(intent.amountUnits))
+    throw new ArcFundsError(
+      "The connected wallet does not have enough Arc Testnet USDC for this quote. No payment was sent.",
+      "INSUFFICIENT_USDC",
+    );
+  if (gas === 0n)
+    throw new ArcFundsError(
+      "The connected wallet has no Arc Testnet network-fee balance. Fund it before paying. No payment was sent.",
+      "INSUFFICIENT_ARC_GAS",
+    );
+}
