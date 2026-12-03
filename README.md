@@ -44,8 +44,8 @@ After setting both required user environment variables, open PowerShell and
 run one of these commands:
 
 ```powershell
-npx --yes wrhse-arc-buyer-mcp@0.1.8 setup codex
-npx --yes wrhse-arc-buyer-mcp@0.1.8 setup copilot
+npx --yes wrhse-arc-buyer-mcp@0.2.0 setup codex
+npx --yes wrhse-arc-buyer-mcp@0.2.0 setup copilot
 ```
 
 Run the command for your client only. Setup preserves existing MCP entries,
