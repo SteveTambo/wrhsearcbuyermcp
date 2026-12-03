@@ -2,8 +2,11 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { BuyerApiError } from "./api.js";
+import type { createWrhseApi } from "./api.js";
 import type { ArcBuyer } from "./buyer.js";
 import type { createLocalArcWallet } from "./local-wallet.js";
+import type { PriceAlertTools } from "./price-alerts.js";
+import { prepareWishlistGroupCheckouts } from "./wishlist-group-checkout.js";
 
 type ArcWallet = Awaited<ReturnType<typeof createLocalArcWallet>>;
 import { clearLocalArcWallet } from "./local-wallet.js";
@@ -49,11 +52,35 @@ function register(
   );
 }
 
+function priceAlertToolError(name: string, error: unknown): CallToolResult {
+  const message =
+    error instanceof BuyerApiError
+      ? error.message
+      : error instanceof Error
+        ? error.message
+        : "The price analytics operation failed.";
+  process.stderr.write(
+    `${JSON.stringify({
+      level: "error",
+      component: "wrhse-arc-buyer",
+      event: "price_alert_tool_failed",
+      tool: name,
+      message,
+    })}\n`,
+  );
+  return {
+    isError: true,
+    content: [{ type: "text", text: message }],
+  };
+}
+
 export function registerArcTools(
   server: McpServer,
   buyer: ArcBuyer,
   walletState: { active: ArcWallet | null },
   loadLocalWallet: (productIds: Array<string | number>) => Promise<ArcWallet>,
+  wishlistApi?: ReturnType<typeof createWrhseApi>,
+  priceAlerts?: PriceAlertTools,
 ) {
   register(
     server,
@@ -69,6 +96,148 @@ export function registerArcTools(
     },
     (args) => buyer.searchProducts(args),
   );
+
+  if (priceAlerts) {
+    const registerPriceAlertTool = (
+      name: string,
+      description: string,
+      inputSchema: any,
+      run: (args: any) => unknown,
+      readOnlyHint: boolean,
+    ) => {
+      server.registerTool(
+        name,
+        {
+          title: name.replace(/_/g, " "),
+          description,
+          inputSchema,
+          annotations: {
+            readOnlyHint,
+            destructiveHint: false,
+            openWorldHint: false,
+          },
+        },
+        async (args: any) => {
+          try {
+            return result(await run(args));
+          } catch (error) {
+            return priceAlertToolError(name, error);
+          }
+        },
+      );
+    };
+
+    registerPriceAlertTool(
+      "get_market_price_analytics",
+      "Read public daily WRHSE area-average prices in USDC. This is average listing price, not demand, sales, revenue, or the Price × Quantity estimate. If areaName is provided, it must match one WRHSE area. Returns real snapshot dates; never infer or fabricate missing history.",
+      {
+        areaName: z.string().trim().min(1).max(100).optional(),
+        days: z
+          .union([
+            z.literal(7),
+            z.literal(30),
+            z.literal(90),
+            z.literal(365),
+          ])
+          .default(30),
+      },
+      ({ days, areaName }: { days: number; areaName?: string }) =>
+        priceAlerts.getAnalytics(days, areaName),
+      true,
+    );
+    registerPriceAlertTool(
+      "create_recurring_price_alert",
+      "Persist a daily area-price alert on this computer and show a local desktop notification when the latest two consecutive real daily averages fall by at least the threshold. Runs only while this Buyer MCP is connected; it may check the latest data after restart if the scheduled time was missed. It does not prepare a checkout or make a payment.",
+      {
+        areaName: z.string().trim().min(1).max(100),
+        thresholdPercent: z.number().positive().max(100).default(5),
+        localTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+        timeZone: z.string().min(1).max(100),
+      },
+      (args: {
+        areaName: string;
+        thresholdPercent: number;
+        localTime: string;
+        timeZone: string;
+      }) => priceAlerts.create(args),
+      false,
+    );
+    registerPriceAlertTool(
+      "list_recurring_price_alerts",
+      "List daily price alerts stored by this Buyer MCP on this computer.",
+      {},
+      () => priceAlerts.list(),
+      true,
+    );
+    registerPriceAlertTool(
+      "cancel_recurring_price_alert",
+      "Remove a saved daily price alert from this computer. This does not affect alerts in another Buyer MCP installation.",
+      { alertId: z.string().uuid() },
+      ({ alertId }: { alertId: string }) =>
+        priceAlerts.cancel(alertId).then(() => ({ cancelled: true, alertId })),
+      false,
+    );
+  }
+
+  if (wishlistApi) {
+    register(
+      server,
+      "get_wishlist",
+      "Read the buyer's saved products, groups, and stores. Requires the buyer agent key to have wishlist:read.",
+      {},
+      async () =>
+        Promise.all([
+          wishlistApi.getWishlist(),
+          wishlistApi.getWishlistGroups(),
+        ]).then(([items, groups]) => ({ items, groups })),
+    );
+
+    register(
+      server,
+      "prepare_wishlist_group_checkouts",
+      "Read the named wishlist product group and prepare separate, server-priced checkout quotes grouped by canonical store tenantSlug. One quantity per product is the default. Ask the buyer to choose missing sizes or cinema seats before retrying; reserved-seat cinema screenings are separate checkouts. Show which products belong to each store. This prepares quotes only and never pays.",
+      {
+        groupName: z.string().trim().min(1).max(100),
+        selections: z
+          .array(
+            z.object({
+              productId: z.number().int().positive(),
+              quantity: z.number().int().min(1).max(10),
+              size: z.string().trim().min(1).max(20).optional(),
+              seatIds: z
+                .array(z.string().trim().min(1).max(8))
+                .max(10)
+                .optional(),
+            }),
+          )
+          .optional(),
+        customer: z
+          .object({
+            name: z.string().max(120).optional(),
+            email: z.string().email().max(254).or(z.literal("")).optional(),
+            phone: z.string().max(40).optional(),
+            address: z.string().max(500).optional(),
+            city: z.string().max(120).optional(),
+            province: z.string().max(120).optional(),
+            country: z.string().regex(/^[A-Za-z]{2}$/).optional(),
+          })
+          .optional(),
+      },
+      async (args) => {
+        if (!walletState.active)
+          throw new BuyerApiError(
+            "Load and confirm the Arc Testnet burner wallet before preparing wishlist group checkouts.",
+            409,
+            "ARC_WALLET_NOT_CONNECTED",
+          );
+        return prepareWishlistGroupCheckouts({
+          api: wishlistApi,
+          buyer,
+          ...args,
+        });
+      },
+    );
+  }
 
   register(
     server,

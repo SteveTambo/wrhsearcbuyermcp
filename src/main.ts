@@ -1,9 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { formatUnits } from "ethers";
 import { parseConfig } from "./config.js";
 import { createWrhseApi, BuyerApiError } from "./api.js";
+import { PriceAlertMonitor } from "./price-alerts.js";
 import { CheckoutStore } from "./state-store.js";
 import { ArcBuyer } from "./buyer.js";
 import { clearLocalArcWallet, createLocalArcWallet } from "./local-wallet.js";
@@ -16,12 +18,37 @@ const pkg = JSON.parse(
 const api = createWrhseApi(config.apiBaseUrl, { agentKey: config.agentKey });
 const store = new CheckoutStore(config.statePath);
 await store.load();
+const priceAlerts = new PriceAlertMonitor({
+  filePath: join(dirname(config.statePath), "price-alerts.json"),
+  getTrends: (days) => api.getAreaPriceTrends(days),
+  onError: (error, alert) =>
+    process.stderr.write(
+      `${JSON.stringify({
+        level: "error",
+        component: "wrhse-arc-buyer",
+        event: "price_alert_check_failed",
+        alertId: alert.id,
+        areaName: alert.areaName,
+        message: error instanceof Error ? error.message : "Unknown error",
+      })}\n`,
+    ),
+  onSchedulerError: (error) =>
+    process.stderr.write(
+      `${JSON.stringify({
+        level: "error",
+        component: "wrhse-arc-buyer",
+        event: "price_alert_scheduler_failed",
+        message: error instanceof Error ? error.message : "Unknown error",
+      })}\n`,
+    ),
+});
+await priceAlerts.load();
 const server = new McpServer({
   name: "wrhse-arc-buyer",
   version: pkg.version,
 }, {
   instructions:
-    "WRHSE Arc buyer checkout. Search products; their price and priceDisplay values are USDC, not KSh or another local currency. State the supplied priceDisplay and never convert it. buyerCountry only filters product availability. Initialize the customer's locally stored Arc Testnet burner wallet, then prepare a checkout. The wallet initializer already returns its address and network; use check_local_arc_wallet only when the buyer wants to confirm them again. For cinema seats call check_cinema_seat_availability, show the exact availableSeatIds and ask the buyer to choose. Show the server-priced item subtotal, VAT, fee, full amount to pay, wallet, Arc Testnet and expiry before purchase_checkout. Request explicit approval before paying. The local private key signs an exact USDC router allowance and quote-bound payment; it is never sent to WRHSE or included in prompts. Never claim payment success until recover_checkout returns completed. For any uncertain payment submission, recover and never pay again. Report totalUsdc and the breakdown as the charged total; the nested order's legacy totalAmount is merchandise subtotal only. Keep receipt and admission QR files private. Never request or expose wallet private keys.",
+    "WRHSE Arc buyer tools. Search products; their price and priceDisplay values are USDC, not KSh or another local currency. State the supplied priceDisplay and never convert it. buyerCountry only filters product availability. Use get_market_price_analytics for public daily area-average prices; this is not demand, sales, revenue, or the Price × Quantity estimate. A recurring price alert is stored locally and only runs while this MCP is connected; alert notifications are local desktop notifications. Product-group checkouts are split into one quote per store. A price alert only notifies; do not prepare a checkout until the buyer confirms. Read a wishlist group only when the buyer key has wishlist:read. Initialize the customer's locally stored Arc Testnet burner wallet, then prepare a checkout. The wallet initializer already returns its address and network; use check_local_arc_wallet only when the buyer wants to confirm them again. For cinema seats call check_cinema_seat_availability, show the exact availableSeatIds and ask the buyer to choose. Show the server-priced item subtotal, VAT, fee, full amount to pay, wallet, Arc Testnet and expiry before purchase_checkout. Request explicit approval before paying. The local private key signs an exact USDC router allowance and quote-bound payment; it is never sent to WRHSE or included in prompts. Never claim payment success until recover_checkout returns completed. For any uncertain payment submission, recover and never pay again. Report totalUsdc and the breakdown as the charged total; the nested order's legacy totalAmount is merchandise subtotal only. Keep receipt and admission QR files private. Never request or expose wallet private keys.",
 });
 const walletState: {
   active: Awaited<ReturnType<typeof createLocalArcWallet>> | null;
@@ -121,9 +148,11 @@ registerArcTools(server, buyer, walletState, async (productIds) => {
   walletState.active = wallet;
   buyer.setWallet(wallet);
   return wallet;
-});
+}, api, priceAlerts);
 await server.connect(new StdioServerTransport());
+priceAlerts.start();
 const close = async () => {
+  priceAlerts.stop();
   try {
     clearLocalArcWallet(walletState.active);
     buyer.clearWallet();

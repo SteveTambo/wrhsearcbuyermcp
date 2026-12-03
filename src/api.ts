@@ -88,6 +88,15 @@ export function createWrhseApi(
     getProduct(id: string | number): Promise<Record<string, any>> {
       return request(`products/${encodeURIComponent(id)}`);
     },
+    getAreaPriceTrends(days: number) {
+      return request(`status/price-trends?days=${encodeURIComponent(days)}`);
+    },
+    getWishlist() {
+      return request("agent/wishlist", { authenticated: true });
+    },
+    getWishlistGroups() {
+      return request("agent/wishlist/groups", { authenticated: true });
+    },
     checkoutChains(
       productIds: Array<string | number>,
     ): Promise<{ chains: Record<string, any>[] }> {

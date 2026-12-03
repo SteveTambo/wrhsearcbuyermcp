@@ -18,7 +18,8 @@ limited to the quote total. On an uncertain payment result, use
 ## Requirements
 
 - Node.js 22 or newer.
-- A WRHSE agent key with `checkout:purchase` permission.
+- A WRHSE agent key with `checkout:purchase` permission. Add `wishlist:read`
+  to use wishlist and product-group checkout tools.
 - A dedicated, pre-funded Arc Testnet burner wallet. Do not use a treasury,
   production wallet, or a wallet containing funds unrelated to WRHSE checkout.
 - Arc Testnet USDC for the checkout and native USDC for network fees.
@@ -68,27 +69,37 @@ automated tests.
    USDC and results include `priceCurrency` and `priceDisplay`; never convert
    them to KSh or another local currency. `buyerCountry` filters availability
    and does not change the price currency.
-2. For reserved-seat cinema, call `check_cinema_seat_availability` immediately
+2. Use `get_market_price_analytics` for public area-average listing prices.
+   This is not demand, sales, revenue, or the Price × Quantity estimate.
+   Recurring alerts compare consecutive real daily samples and show a local
+   desktop notification only while this MCP is connected. Alerts are stored
+   locally; offline time is not monitored.
+3. Use `get_wishlist` to identify a saved group. After the buyer confirms an
+   alert, `prepare_wishlist_group_checkouts` partitions that group's products
+   by canonical store ID and creates one quote per store. The default quantity
+   is one per product; ask for missing sizes or cinema seat choices. This
+   prepares quotes only and never pays.
+4. For reserved-seat cinema, call `check_cinema_seat_availability` immediately
    before offering seats, show `availableSeatIds` exactly, and ask the buyer to
    choose. Cinema screenings are checked out separately.
-3. Select the intended products, then call `initialize_local_arc_wallet` with
+5. Select the intended products, then call `initialize_local_arc_wallet` with
    their product IDs. Confirm the returned burner address and Arc Testnet.
-4. The wallet initializer already returns its address and network. Call
+6. The wallet initializer already returns its address and network. Call
    `check_local_arc_wallet` only when the buyer wants to verify them again.
-5. Call `prepare_checkout` with the buyer's cart and delivery details. Show
+7. Call `prepare_checkout` with the buyer's cart and delivery details. Show
    the item subtotal, VAT, transaction fee, **full amount to pay**, Arc Testnet,
    wallet and quote expiry before continuing.
-6. Call `purchase_checkout` only after the buyer asks to pay. Review the MCP
+8. Call `purchase_checkout` only after the buyer asks to pay. Review the MCP
    approval form, which repeats the store, item quantities and line totals,
    full price breakdown, delivery details, Arc Testnet, expiry and recipient
    addresses. The local signer submits an exact allowance transaction and then
    the router payment; there is no wallet QR or popup.
-7. If the result is pending or uncertain, call `recover_checkout` with the
+9. If the result is pending or uncertain, call `recover_checkout` with the
    same intent ID. Do not submit another payment. Once WRHSE records the order,
    the MCP saves a local PDF receipt; use `download_checkout_receipt` to get
    its path again or recreate the file if it was removed. Ticket and collection
    QR codes in the PDF are private.
-8. If an exact allowance was set but checkout will not continue, load the same
+10. If an exact allowance was set but checkout will not continue, load the same
    burner wallet and call `revoke_arc_usdc_allowance` with the intent ID. It
    asks for MCP approval, sets the router allowance to zero, and does not pay.
 
@@ -104,6 +115,15 @@ wallet secret. Treat it as sensitive.
 ## Available tools
 
 - `search_public_products`: read-only search of public listings.
+- `get_market_price_analytics`: read public daily area-average prices and real
+  snapshot dates; no authentication scope required.
+- `create_recurring_price_alert`, `list_recurring_price_alerts`, and
+  `cancel_recurring_price_alert`: manage local daily alerts and desktop
+  notifications. The MCP must remain connected for monitoring to run.
+- `get_wishlist`: read saved products and groups; requires `wishlist:read`.
+- `prepare_wishlist_group_checkouts`: prepare separate quotes for a wishlist
+  group, partitioned by canonical store ID; requires `wishlist:read` and an
+  initialized Arc wallet. Does not pay.
 - `initialize_local_arc_wallet`: load the user-configured burner key and find
   the Arc RPC for selected products.
 - `check_local_arc_wallet`: verify the loaded wallet address and chain.
