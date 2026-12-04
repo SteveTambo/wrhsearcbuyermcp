@@ -1,4 +1,13 @@
-import { Interface, getAddress, id, type AbstractProvider } from "ethers";
+import {
+  AbiCoder,
+  Interface,
+  ZeroAddress,
+  getAddress,
+  id,
+  keccak256,
+  verifyTypedData,
+  type AbstractProvider,
+} from "ethers";
 
 const erc20 = new Interface([
   "function approve(address,uint256) returns (bool)",
@@ -8,6 +17,16 @@ const erc20 = new Interface([
 const router = new Interface([
   "function settle(bytes32 intentHash,address payer,uint256 total,uint256 expiry,address[] recipients,uint256[] amounts,bytes signature)",
 ]);
+const quoteTypes = {
+  Checkout: [
+    { name: "intentHash", type: "bytes32" },
+    { name: "payer", type: "address" },
+    { name: "token", type: "address" },
+    { name: "total", type: "uint256" },
+    { name: "expiry", type: "uint256" },
+    { name: "payoutsHash", type: "bytes32" },
+  ],
+};
 
 export class ArcFundsError extends Error {
   readonly code: string;
@@ -24,15 +43,21 @@ export function validateArcIntent(
   {
     chainId = 5042002,
     usdc = "0x3600000000000000000000000000000000000000",
+    routerAddress,
+    authorizerAddress,
     payer,
     now = Date.now(),
   }: {
     chainId?: number;
     usdc?: string;
+    routerAddress?: string;
+    authorizerAddress?: string;
     payer?: string;
     now?: number;
   } = {},
 ) {
+  if (!routerAddress || !authorizerAddress)
+    throw new Error("Trusted Arc router and quote-authorizer configuration is required.");
   if (
     !intent ||
     intent.chainId !== chainId ||
@@ -51,6 +76,8 @@ export function validateArcIntent(
     !/^0x[0-9a-fA-F]+$/.test(intent.routerCallData || "")
   )
     throw new Error("The Arc quote is missing its router payment call.");
+  if (getAddress(intent.paymentContract) !== getAddress(routerAddress))
+    throw new Error("The Arc quote uses an untrusted payment router.");
   if (
     !/^\d+$/.test(String(intent.amountUnits)) ||
     BigInt(intent.amountUnits) <= 0n
@@ -89,9 +116,13 @@ export function validateArcIntent(
     amounts.length !== intent.transfers.length ||
     intent.transfers.some(
       (leg, index) =>
+        recipients[index] === ZeroAddress ||
+        recipients.indexOf(recipients[index]) !== index ||
         recipients[index] !== getAddress(leg.to) ||
         amounts[index] !== String(leg.amountUnits),
-    )
+    ) ||
+    amounts.reduce((sum, amount) => sum + BigInt(amount), 0n) !==
+      BigInt(intent.amountUnits)
   )
     throw new Error(
       "The Arc router call payouts do not match the displayed quote recipients.",
@@ -110,6 +141,35 @@ export function validateArcIntent(
     throw new Error(
       "The Arc router call expiry does not match the displayed expiry.",
     );
+  const displayCents = Math.round(Number(intent.breakdown?.total) * 100);
+  if (
+    !Number.isSafeInteger(displayCents) ||
+    BigInt(displayCents) * 10_000n !== BigInt(intent.amountUnits)
+  )
+    throw new Error("The signed Arc total does not match the displayed checkout total.");
+  const payoutsHash = keccak256(
+    AbiCoder.defaultAbiCoder().encode(["address[]", "uint256[]"], [recipients, amounts]),
+  );
+  const recoveredAuthorizer = verifyTypedData(
+    {
+      name: "WRHSE Arc Settlement",
+      version: "1",
+      chainId,
+      verifyingContract: getAddress(routerAddress),
+    },
+    quoteTypes,
+    {
+      intentHash: String(decoded.intentHash),
+      payer: getAddress(decoded.payer),
+      token: getAddress(intent.tokenIdentifier),
+      total: BigInt(decoded.total),
+      expiry: BigInt(decoded.expiry),
+      payoutsHash,
+    },
+    String(decoded.signature),
+  );
+  if (recoveredAuthorizer !== getAddress(authorizerAddress))
+    throw new Error("The Arc quote signature does not match the trusted authorizer.");
   return intent;
 }
 

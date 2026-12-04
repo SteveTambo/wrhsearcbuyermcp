@@ -18,6 +18,8 @@ if (command === "start") {
         network: "Arc Testnet",
         chainId: config.chainId,
         usdc: config.usdc,
+        routerAddress: config.routerAddress,
+        quoteAuthorizer: config.quoteAuthorizer,
         maxUsdc: config.maxUsdc,
         secretsConfigured: true,
       },
@@ -29,6 +31,8 @@ if (command === "start") {
   for (const name of [
     "WRHSE_ARC_BUYER_AGENT_KEY",
     "WRHSE_ARC_BUYER_PRIVATE_KEY",
+    "WRHSE_ARC_BUYER_ROUTER_ADDRESS",
+    "WRHSE_ARC_BUYER_QUOTE_AUTHORIZER",
   ]) {
     if (!process.env[name]?.trim())
       throw new Error(

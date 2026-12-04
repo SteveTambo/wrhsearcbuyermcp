@@ -355,7 +355,7 @@ export function registerArcTools(
   register(
     server,
     "recover_checkout",
-    "Check and recover an existing Arc checkout. Never submits a new payment.",
+    "Check and recover an existing Arc checkout. Never submits a new payment. If an unsubmitted quote expired with an allowance set, it may request explicit approval to revoke that allowance.",
     {
       intentId: z.string().min(1),
     },

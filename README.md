@@ -13,7 +13,9 @@ The package uses WRHSE's agent-authorized checkout endpoint with the
 transaction and then one IVANA quote-bound router payment transaction. The
 router pays all checkout recipients atomically. The separate allowance is
 limited to the quote total. On an uncertain payment result, use
-`recover_checkout`; the recovery tool never submits another payment.
+`recover_checkout`; the recovery tool never submits another payment. If a
+quote expires after its exact allowance was set but before payment was
+submitted, recovery asks for explicit approval to revoke that allowance.
 
 ## Requirements
 
@@ -30,6 +32,8 @@ Set these as user-scoped environment variables before starting Codex:
 | --- | --- |
 | `WRHSE_ARC_BUYER_AGENT_KEY` | WRHSE agent key with purchase permission. Do not put its value in prompts or source control. |
 | `WRHSE_ARC_BUYER_PRIVATE_KEY` | The `0x`-prefixed private key for the dedicated Arc Testnet burner wallet. Store it in the operating system's user environment; never paste it into prompts or source control. |
+| `WRHSE_ARC_BUYER_ROUTER_ADDRESS` | Public address of the reviewed Arc Testnet payment router; must match the deployment used by WRHSE. |
+| `WRHSE_ARC_BUYER_QUOTE_AUTHORIZER` | Public address of IVANA's Arc quote signer; the MCP verifies each signed quote against it. |
 | `WRHSE_ARC_BUYER_API_URL` | Optional WRHSE API override; defaults to `https://api.wrhse.top/api`. |
 | `WRHSE_ARC_BUYER_MAX_USDC` | Optional per-checkout cap; defaults to 150 and cannot exceed 150. |
 
@@ -40,7 +44,7 @@ authorization.
 
 ## Install for Codex or GitHub Copilot CLI
 
-After setting both required user environment variables, open PowerShell and
+After setting the four required user environment variables, open PowerShell and
 run one of these commands:
 
 ```powershell
@@ -55,7 +59,7 @@ also needs MCP elicitation enabled so the approval form can appear. Restart the
 selected client after setup.
 
 For local development, run `npm install` in this directory and launch
-`npm start` with both required user environment variables set. This compiles
+`npm start` with the required user environment variables set. This compiles
 the TypeScript source before starting the CLI.
 
 Run `npm run typecheck` to validate the source and `npm test` to run the
@@ -103,6 +107,7 @@ automated tests.
 10. If an exact allowance was set but checkout will not continue, load the same
    burner wallet and call `revoke_arc_usdc_allowance` with the intent ID. It
    asks for MCP approval, sets the router allowance to zero, and does not pay.
+   Recovery also requests this cleanup after an unsubmitted quote expires.
 
 Only `completed` means WRHSE has recorded the paid order. Report `totalUsdc`
 and the top-level `breakdown` as the amount charged. The nested order's
@@ -134,7 +139,8 @@ wallet secret. Treat it as sensitive.
 - `purchase_checkout`: request MCP approval, set the exact USDC allowance and
   submit the quote-bound router payment.
 - `recover_checkout`: check a submitted payment and retry order recording;
-  never submits a payment.
+  never submits another payment. After an expired quote with an unsubmitted
+  allowance, it requests explicit approval to clear that allowance.
 - `revoke_arc_usdc_allowance`: request approval to clear the quote's router
   allowance after resolving any pending payment.
 - `download_checkout_receipt`: retry saving the PDF for a completed order.

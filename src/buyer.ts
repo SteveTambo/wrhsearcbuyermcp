@@ -499,10 +499,14 @@ export class ArcBuyer {
         );
       await this.assertLiveWallet(entry.walletAddress);
       if (Date.parse(entry.intent.expiresAt) <= this.now()) {
-        entry.status = "expired";
-        await this.store.save(entry);
+        if (entry.status !== "approval_ready") {
+          entry.status = "expired";
+          await this.store.save(entry);
+        }
         throw new BuyerApiError(
-          "This Arc quote expired. Prepare a new checkout.",
+          entry.status === "approval_ready"
+            ? "This Arc quote expired with an allowance still set. Call recover_checkout to review and revoke it before preparing another checkout."
+            : "This Arc quote expired. Prepare a new checkout.",
           409,
           "QUOTE_EXPIRED",
         );
@@ -510,6 +514,8 @@ export class ArcBuyer {
       validateArcIntent(entry.intent, {
         chainId: this.config.chainId,
         usdc: this.config.usdc,
+        routerAddress: this.config.routerAddress,
+        authorizerAddress: this.config.quoteAuthorizer,
         payer: this.wallet.account,
         now: this.now(),
       });
@@ -924,6 +930,14 @@ export class ArcBuyer {
         message:
           "The exact allowance is confirmed. No router payment was sent; call purchase_checkout to approve the payment step.",
       };
+    }
+    if (entry.status === "approval_ready" && Date.parse(entry.intent.expiresAt) <= this.now()) {
+      const cleanup = await this.revokeArcAllowance(intentId);
+      if (cleanup.status === "allowance_revoked" || cleanup.status === "allowance_zero") {
+        entry.status = "expired";
+        await this.store.save(entry);
+      }
+      return cleanup;
     }
     if (entry.status === "approval_ready")
       return {
