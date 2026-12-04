@@ -46,12 +46,14 @@ export async function prepareWishlistGroupCheckouts({
   api,
   buyer,
   groupName,
+  storeTenantSlug,
   selections = [],
   customer,
 }: {
   api: WishlistGroupApi;
   buyer: GroupCheckoutBuyer;
   groupName: string;
+  storeTenantSlug?: string;
   selections?: GroupCheckoutSelection[];
   customer?: Record<string, unknown>;
 }) {
@@ -145,8 +147,30 @@ export async function prepareWishlistGroupCheckouts({
     }),
   );
 
+  const checkoutLines =
+    storeTenantSlug !== undefined
+      ? lines.filter((line) => line.storeSlug === storeTenantSlug)
+      : lines;
+  if (storeTenantSlug !== undefined && !checkoutLines.length)
+    throw new BuyerApiError(
+      `Wishlist group "${group.name}" has no products from store "${storeTenantSlug}".`,
+      404,
+      "WISHLIST_STORE_NOT_IN_GROUP",
+    );
+  if (
+    [...selectionsById.keys()].some(
+      (productId) =>
+        !checkoutLines.some((line) => line.productId === productId),
+    )
+  )
+    throw new BuyerApiError(
+      "Selections must identify distinct products in the chosen wishlist store group.",
+      400,
+      "INVALID_GROUP_SELECTION",
+    );
+
   const missingSelections: Array<Record<string, unknown>> = [];
-  for (const line of lines) {
+  for (const line of checkoutLines) {
     if (line.sizes.length && !line.item.size) {
       missingSelections.push({
         productId: line.productId,
@@ -187,6 +211,7 @@ export async function prepareWishlistGroupCheckouts({
     return {
       status: "needs_user_input" as const,
       groupName: group.name,
+      ...(storeTenantSlug !== undefined ? { storeTenantSlug } : {}),
       quantityDefault: "one per product",
       missingSelections,
       checkoutsPrepared: [],
@@ -196,7 +221,7 @@ export async function prepareWishlistGroupCheckouts({
     string,
     { storeName: string; merchandise: ProductLine[]; cinema: ProductLine[] }
   >();
-  for (const line of lines) {
+  for (const line of checkoutLines) {
     const store =
       byStore.get(line.storeSlug) ??
       { storeName: line.storeName, merchandise: [], cinema: [] };
@@ -277,6 +302,7 @@ export async function prepareWishlistGroupCheckouts({
       ? "prepared"
       : "partial_failure",
     groupName: group.name,
+    ...(storeTenantSlug !== undefined ? { storeTenantSlug } : {}),
     quantityDefault: "one per product",
     checkoutsPrepared,
     paymentStatus: "not_paid",

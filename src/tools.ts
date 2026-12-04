@@ -7,6 +7,7 @@ import type { ArcBuyer } from "./buyer.js";
 import type { createLocalArcWallet } from "./local-wallet.js";
 import type { PriceAlertTools } from "./price-alerts.js";
 import { prepareWishlistGroupCheckouts } from "./wishlist-group-checkout.js";
+import { groupWishlistProductsByStore } from "./wishlist-view.js";
 
 type ArcWallet = Awaited<ReturnType<typeof createLocalArcWallet>>;
 import { clearLocalArcWallet } from "./local-wallet.js";
@@ -183,21 +184,31 @@ export function registerArcTools(
     register(
       server,
       "get_wishlist",
-      "Read the buyer's saved products, groups, and stores. Requires the buyer agent key to have wishlist:read.",
+      "Read saved products, product groups, and stores. productGroups nests each group's products under canonical store groups, including tenantSlug for store-specific checkout. Requires wishlist:read.",
       {},
-      async () =>
-        Promise.all([
+      async () => {
+        const [items, groups] = await Promise.all([
           wishlistApi.getWishlist(),
           wishlistApi.getWishlistGroups(),
-        ]).then(([items, groups]) => ({ items, groups })),
+        ]);
+        return {
+          items,
+          groups,
+          productGroups: groupWishlistProductsByStore(
+            items?.data,
+            groups?.data,
+          ),
+        };
+      },
     );
 
     register(
       server,
       "prepare_wishlist_group_checkouts",
-      "Read the named wishlist product group and prepare separate, server-priced checkout quotes grouped by canonical store tenantSlug. One quantity per product is the default. Ask the buyer to choose missing sizes or cinema seats before retrying; reserved-seat cinema screenings are separate checkouts. Show which products belong to each store. This prepares quotes only and never pays.",
+      "Read the named wishlist product group and prepare server-priced checkout quotes grouped by canonical store tenantSlug. Pass storeTenantSlug from get_wishlist.productGroups[].stores[] to prepare only that store's quote; omit it to prepare one quote per store. One quantity per product is the default. Ask the buyer to choose missing sizes or cinema seats before retrying. This prepares quotes only and never pays.",
       {
         groupName: z.string().trim().min(1).max(100),
+        storeTenantSlug: z.string().trim().min(1).max(64).optional(),
         selections: z
           .array(
             z.object({

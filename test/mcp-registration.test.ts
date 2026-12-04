@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ArcBuyer } from "../src/buyer.js";
 import { registerArcTools } from "../src/tools.js";
 
-test("registers analytics, wishlist-group and local alert tools", () => {
+test("registers analytics, wishlist-group and local alert tools", async () => {
   const registeredTools = new Map();
   const server = {
     registerTool(name, config, handler) {
@@ -25,10 +25,21 @@ test("registers analytics, wishlist-group and local alert tools", () => {
   });
   const api = {
     async getWishlist() {
-      return { data: [] };
+      return {
+        data: [
+          {
+            type: "product",
+            id: "42",
+            title: "Boots",
+            groupId: "group-a",
+            storeName: "Shop A",
+            tenantSlug: "shop-a",
+          },
+        ],
+      };
     },
     async getWishlistGroups() {
-      return { data: [] };
+      return { data: [{ id: "group-a", name: "To buy" }] };
     },
     async getProduct() {
       return { data: {} };
@@ -68,4 +79,42 @@ test("registers analytics, wishlist-group and local alert tools", () => {
   ]) {
     assert.ok(registeredTools.has(name), `expected ${name} to be registered`);
   }
+  const wishlist = await registeredTools.get("get_wishlist").handler({});
+  assert.deepEqual(JSON.parse(wishlist.content[0].text), {
+    items: {
+      data: [
+        {
+          type: "product",
+          id: "42",
+          title: "Boots",
+          groupId: "group-a",
+          storeName: "Shop A",
+          tenantSlug: "shop-a",
+        },
+      ],
+    },
+    groups: { data: [{ id: "group-a", name: "To buy" }] },
+    productGroups: [
+      {
+        id: "group-a",
+        name: "To buy",
+        stores: [
+          {
+            tenantSlug: "shop-a",
+            name: "Shop A",
+            products: [
+              {
+                type: "product",
+                id: "42",
+                title: "Boots",
+                groupId: "group-a",
+                storeName: "Shop A",
+                tenantSlug: "shop-a",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
 });

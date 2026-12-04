@@ -44,8 +44,8 @@ After setting both required user environment variables, open PowerShell and
 run one of these commands:
 
 ```powershell
-npx --yes wrhse-arc-buyer-mcp@0.2.0 setup codex
-npx --yes wrhse-arc-buyer-mcp@0.2.0 setup copilot
+npx --yes wrhse-arc-buyer-mcp@0.3.0 setup codex
+npx --yes wrhse-arc-buyer-mcp@0.3.0 setup copilot
 ```
 
 Run the command for your client only. Setup preserves existing MCP entries,
@@ -74,11 +74,12 @@ automated tests.
    Recurring alerts compare consecutive real daily samples and show a local
    desktop notification only while this MCP is connected. Alerts are stored
    locally; offline time is not monitored.
-3. Use `get_wishlist` to identify a saved group. After the buyer confirms an
-   alert, `prepare_wishlist_group_checkouts` partitions that group's products
-   by canonical store ID and creates one quote per store. The default quantity
-   is one per product; ask for missing sizes or cinema seat choices. This
-   prepares quotes only and never pays.
+3. Use `get_wishlist` to identify a saved group and its nested canonical store
+   groups. After the buyer confirms, pass the selected store's `tenantSlug` as
+   `storeTenantSlug` to `prepare_wishlist_group_checkouts` to create only that
+   store's quote. Omit it only when the buyer asks for quotes across every store
+   in the group. The default quantity is one per product; ask for missing sizes
+   or cinema seat choices. This prepares quotes only and never pays.
 4. For reserved-seat cinema, call `check_cinema_seat_availability` immediately
    before offering seats, show `availableSeatIds` exactly, and ask the buyer to
    choose. Cinema screenings are checked out separately.
@@ -120,10 +121,12 @@ wallet secret. Treat it as sensitive.
 - `create_recurring_price_alert`, `list_recurring_price_alerts`, and
   `cancel_recurring_price_alert`: manage local daily alerts and desktop
   notifications. The MCP must remain connected for monitoring to run.
-- `get_wishlist`: read saved products and groups; requires `wishlist:read`.
+- `get_wishlist`: read saved products and groups, including products nested
+  under canonical store groups; requires `wishlist:read`.
 - `prepare_wishlist_group_checkouts`: prepare separate quotes for a wishlist
-  group, partitioned by canonical store ID; requires `wishlist:read` and an
-  initialized Arc wallet. Does not pay.
+  group, partitioned by canonical store ID. Pass `storeTenantSlug` to prepare
+  only one store's quote; requires `wishlist:read` and an initialized Arc
+  wallet. Does not pay.
 - `initialize_local_arc_wallet`: load the user-configured burner key and find
   the Arc RPC for selected products.
 - `check_local_arc_wallet`: verify the loaded wallet address and chain.
