@@ -16,6 +16,9 @@ limited to the quote total. On an uncertain payment result, use
 `recover_checkout`; the recovery tool never submits another payment. If a
 quote expires after its exact allowance was set but before payment was
 submitted, recovery asks for explicit approval to revoke that allowance.
+WRHSE records the authenticated agent-key ID for merchant-side checkout
+attribution; it is not sent to IVANA or encoded on-chain. The customer's burner
+wallet remains the transaction signer.
 
 ## Requirements
 
@@ -44,8 +47,8 @@ authorization.
 
 ## Install for Codex or GitHub Copilot CLI
 
-After setting the four required user environment variables, open PowerShell and
-run one of these commands:
+After version `0.4.0` is published to npm, set the four required user
+environment variables, open PowerShell, and run one of these commands:
 
 ```powershell
 npx --yes wrhse-arc-buyer-mcp@0.4.0 setup codex
